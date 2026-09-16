@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,6 +141,159 @@ func TestFetch(t *testing.T) {
 		}
 		if n := atomic.LoadInt32(&calls); n != 1 {
 			t.Fatalf("server called %d times, want 1", n)
+		}
+	})
+}
+
+func TestParseFlags(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		o, err := parseFlags([]string{"http://example.com"}, io.Discard)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if o.timeout != 10*time.Second {
+			t.Errorf("timeout = %v, want 10s", o.timeout)
+		}
+		if o.retries != 3 {
+			t.Errorf("retries = %d, want 3", o.retries)
+		}
+		if o.retryWait != time.Second {
+			t.Errorf("retryWait = %v, want 1s", o.retryWait)
+		}
+		if o.output != "" {
+			t.Errorf("output = %q, want empty", o.output)
+		}
+		if o.showVersion {
+			t.Error("showVersion = true, want false")
+		}
+		if o.url != "http://example.com" {
+			t.Errorf("url = %q, want %q", o.url, "http://example.com")
+		}
+	})
+
+	t.Run("long flags", func(t *testing.T) {
+		o, err := parseFlags([]string{
+			"--timeout", "5s", "--retries", "7", "--retry-wait", "100ms",
+			"--output", "out.txt", "http://example.com",
+		}, io.Discard)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if o.timeout != 5*time.Second {
+			t.Errorf("timeout = %v, want 5s", o.timeout)
+		}
+		if o.retries != 7 {
+			t.Errorf("retries = %d, want 7", o.retries)
+		}
+		if o.retryWait != 100*time.Millisecond {
+			t.Errorf("retryWait = %v, want 100ms", o.retryWait)
+		}
+		if o.output != "out.txt" {
+			t.Errorf("output = %q, want %q", o.output, "out.txt")
+		}
+	})
+
+	t.Run("short flags", func(t *testing.T) {
+		o, err := parseFlags([]string{
+			"-t", "5s", "-r", "7", "-w", "100ms",
+			"-o", "out.txt", "http://example.com",
+		}, io.Discard)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if o.timeout != 5*time.Second {
+			t.Errorf("timeout = %v, want 5s", o.timeout)
+		}
+		if o.retries != 7 {
+			t.Errorf("retries = %d, want 7", o.retries)
+		}
+		if o.retryWait != 100*time.Millisecond {
+			t.Errorf("retryWait = %v, want 100ms", o.retryWait)
+		}
+		if o.output != "out.txt" {
+			t.Errorf("output = %q, want %q", o.output, "out.txt")
+		}
+	})
+
+	t.Run("short and long together, last wins", func(t *testing.T) {
+		o, err := parseFlags([]string{"-t", "1s", "--timeout", "5s", "http://example.com"}, io.Discard)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if o.timeout != 5*time.Second {
+			t.Errorf("timeout = %v, want 5s", o.timeout)
+		}
+	})
+
+	t.Run("version long flag", func(t *testing.T) {
+		o, err := parseFlags([]string{"--version"}, io.Discard)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !o.showVersion {
+			t.Error("showVersion = false, want true")
+		}
+	})
+
+	t.Run("version short flag", func(t *testing.T) {
+		o, err := parseFlags([]string{"-v"}, io.Discard)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !o.showVersion {
+			t.Error("showVersion = false, want true")
+		}
+	})
+
+	t.Run("missing url returns error", func(t *testing.T) {
+		if _, err := parseFlags(nil, io.Discard); err == nil {
+			t.Fatal("expected error, got nil")
+		}
+	})
+
+	t.Run("too many args returns error", func(t *testing.T) {
+		if _, err := parseFlags([]string{"http://a.com", "http://b.com"}, io.Discard); err == nil {
+			t.Fatal("expected error, got nil")
+		}
+	})
+}
+
+func TestWriteToFile(t *testing.T) {
+	t.Run("writes content to file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "out.txt")
+		if err := writeToFile(path, "你好 world"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading back: %v", err)
+		}
+		if got := string(data); got != "你好 world" {
+			t.Fatalf("file content = %q, want %q", got, "你好 world")
+		}
+	})
+
+	t.Run("overwrites existing file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "out.txt")
+		if err := os.WriteFile(path, []byte("old content"), 0o644); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		if err := writeToFile(path, "new"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading back: %v", err)
+		}
+		if got := string(data); got != "new" {
+			t.Fatalf("file content = %q, want %q", got, "new")
+		}
+	})
+
+	t.Run("missing directory returns error", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "no-such-dir", "out.txt")
+		if err := writeToFile(path, "x"); err == nil {
+			t.Fatal("expected error, got nil")
 		}
 	})
 }
