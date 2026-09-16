@@ -8,6 +8,8 @@
 - 自动去除响应体首尾空白（兼容尾部换行）
 - 校验解码结果为合法 UTF-8，避免输出乱码二进制
 - 带超时控制与失败重试
+- 可用 `-o/--output` 将解码结果保存到文件
+- 所有选项均支持短参数与长参数（如 `-t` 与 `--timeout`）
 - 成功时 stdout 只输出解码结果，方便管道（`|`）串接；所有错误信息走 stderr
 
 ## 环境要求
@@ -27,14 +29,17 @@ go build          # 产出 ./url-b64-decode 二进制
 ## 使用方法
 
 ```
-url-b64-decode [flags] <URL>
+用法: url-b64-decode [选项] <URL>
 
-Flags:
-  -timeout duration     单次请求超时（默认 10s）
-  -retries int          失败重试次数（默认 3）
-  -retry-wait duration  重试间隔（默认 1s）
-  -version              显示版本信息并退出
+选项:
+  -t, --timeout duration     单次请求超时（默认 10s）
+  -r, --retries int          网络错误与 5xx 重试次数（默认 3）
+  -w, --retry-wait duration  重试间隔（默认 1s）
+  -o, --output file          将解码结果保存到文件，而非打印到 stdout
+  -v, --version              显示版本信息并退出
 ```
+
+每个选项的短参数与长参数等价；两者同时给出时，后出现的生效。
 
 示例：
 
@@ -45,17 +50,20 @@ url-b64-decode https://example.com/data.b64
 # 管道使用（成功时 stdout 只有解码结果）
 url-b64-decode https://example.com/config.b64 | jq .
 
-# 自定义超时与重试
-url-b64-decode -timeout 30s -retries 5 -retry-wait 2s https://example.com/data.b64
+# 将解码结果保存到文件（stdout 不再打印）
+url-b64-decode -o result.txt https://example.com/data.b64
+
+# 自定义超时与重试（长短参数可混用）
+url-b64-decode -t 30s --retries 5 -w 2s https://example.com/data.b64
 ```
 
 ## 重试语义
 
 | 情况 | 行为 |
 |------|------|
-| 网络错误、超时、5xx | 重试，总尝试次数 = `-retries` + 1，间隔 `-retry-wait` |
+| 网络错误、超时、5xx | 重试，总尝试次数 = `-r/--retries` + 1，间隔 `-w/--retry-wait` |
 | 4xx | **立即失败，不重试**（客户端错误重试无意义） |
-| 负数 `-retries` | 钳制为 0（只请求一次） |
+| 负数 `-r/--retries` | 钳制为 0（只请求一次） |
 
 ## 退出码
 
@@ -84,7 +92,9 @@ url-b64-decode -timeout 30s -retries 5 -retry-wait 2s https://example.com/data.b
 
 - `decodeBase64UTF8(raw)` — 去首尾空白后解码（先 Std 后 URL-safe），并校验 UTF-8 合法性
 - `fetch(client, url, retries, retryWait)` — 带重试的 GET，返回 2xx 响应体
-- `main()` — flag 解析与串接
+- `parseFlags(args, out)` — flag 解析（短/长参数绑定同一变量），返回 `options`
+- `writeToFile(path, content)` — 将解码结果写入文件（`-o/--output`）
+- `main()` — 串接各层
 
 ## 开发
 
