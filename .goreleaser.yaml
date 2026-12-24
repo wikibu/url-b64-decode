@@ -1,5 +1,9 @@
 version: 2
 
+release:
+  mode: replace
+  replace_existing_artifacts: true
+
 builds:
   - main: .
     binary: url-b64-decode
